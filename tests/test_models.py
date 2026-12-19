@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 import pytest
 
-from library.exceptions import ValidationError
+from library.exceptions import InvalidDateError, LoanNotFoundError, ValidationError
 from library.models import Book, Loan, Member
 
 
@@ -93,3 +93,68 @@ def test_loan_rejects_datetime():
     with pytest.raises(ValidationError) as exc_info:
         Loan.create(1, 2, datetime(2024, 1, 1))
     assert exc_info.value.field == "borrowed_on"
+
+
+def test_mark_returned_sets_date():
+    borrowed_on = date(2024, 1, 1)
+    returned_on = date(2024, 1, 15)
+    loan = Loan.create(1, 2, borrowed_on)
+
+    returned_loan = loan.mark_returned(returned_on)
+
+    assert not returned_loan.is_active
+    assert returned_loan.returned_on == returned_on
+    assert loan.is_active
+    assert loan.returned_on is None
+
+
+def test_mark_returned_twice_rejected():
+    loan = Loan.create(1, 2, date(2024, 1, 1)).mark_returned(date(2024, 1, 15))
+
+    with pytest.raises(LoanNotFoundError) as exc_info:
+        loan.mark_returned(date(2024, 1, 16))
+
+    assert exc_info.value.member_id == 1
+    assert exc_info.value.book_id == 2
+
+
+def test_mark_returned_before_borrow_rejected():
+    borrowed_on = date(2024, 1, 2)
+    returned_on = date(2024, 1, 1)
+    loan = Loan.create(1, 2, borrowed_on)
+
+    with pytest.raises(InvalidDateError) as exc_info:
+        loan.mark_returned(returned_on)
+
+    assert exc_info.value.borrowed_on == borrowed_on
+    assert exc_info.value.returned_on == returned_on
+
+
+def test_mark_returned_rejects_datetime():
+    loan = Loan.create(1, 2, date(2024, 1, 1))
+
+    with pytest.raises(ValidationError) as exc_info:
+        loan.mark_returned(datetime(2024, 1, 2))
+
+    assert exc_info.value.field == "returned_on"
+
+
+@pytest.mark.parametrize("field", ["member_id", "book_id"])
+@pytest.mark.parametrize("value", [True, "1", 1.0])
+def test_loan_ids_must_be_int(field, value):
+    member_id = value if field == "member_id" else 1
+    book_id = value if field == "book_id" else 2
+
+    with pytest.raises(ValidationError) as exc_info:
+        Loan.create(member_id, book_id, date(2024, 1, 1))
+
+    assert exc_info.value.field == field
+
+
+def test_mark_returned_on_due_date_ok():
+    loan = Loan.create(1, 2, date(2024, 1, 1))
+
+    returned_loan = loan.mark_returned(loan.due_date)
+
+    assert not returned_loan.is_active
+    assert returned_loan.returned_on == loan.due_date

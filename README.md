@@ -129,7 +129,7 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 
 ### 4.6 Validation lives in model factory methods
 - **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input, then build frozen model objects. Every object is created through them.
-- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place. Frozen models are safe to share across threads, and callers can't mutate stored state through returned objects.
+- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place. Frozen models are safe to share across threads, and callers can't mutate stored state through returned objects. `Loan.mark_returned` also validates, so an invalid returned loan can't exist; an already-returned loan raises `LoanNotFoundError`.
 - **Tradeoff:** callers must use `create(...)` instead of the plain constructor. That's a convention, and the README states it.
 
 ### 4.7 Dates and late fees
@@ -204,6 +204,7 @@ LibraryError
 | Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |
 | No duplicate active loan | `LibraryService.borrow` | `test_same_book_twice_rejected`, `test_same_book_after_return_ok` |
 | Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected` |
+| Return only once | `Loan.mark_returned` | `test_mark_returned_twice_rejected` |
 | Late fee | `Loan.late_fee_cents` | `test_late_fee_boundaries` (parametrized) |
 | Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
 | Check order | `LibraryService.borrow` | `test_borrow_check_order` |
@@ -232,6 +233,7 @@ All concurrency tests use a `threading.Barrier`, so every thread starts at the s
 - A return dated before the borrow date is an error (`InvalidDateError`), not a fee of 0.
 - `loans_for` returns **active** loans only. History is kept but not exposed yet.
 - Length limits apply **after** trimming. `"   "` trims to empty and is rejected.
+- Lengths are measured in Unicode code points (Python `len`).
 - `total_copies` must be a real `int`. `True` is rejected (in Python `bool` is a subclass of `int`), and so is `3.0`.
 - No length limit was given for `author`, so it's required and trimmed with no maximum.
 - Duplicate titles and duplicate member names are allowed. They're different books or people with different ids.
