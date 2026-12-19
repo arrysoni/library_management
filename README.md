@@ -63,6 +63,7 @@ main.py            # demo script
 tests/
   test_exceptions.py   # exception hierarchy and messages
   test_models.py       # validation and boundaries
+  test_repository.py   # repository behavior and concurrency
   test_service.py      # business rules
   test_late_fees.py    # fee boundaries
   test_concurrency.py  # race-condition tests
@@ -86,7 +87,7 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 
 ### 4.1 Storage: in-memory, behind a repository interface
 - **Decision:** a `Repository` interface (abstract base class) with one implementation, `InMemoryRepository`, built on Python dicts.
-- **Why:** it needs no setup, tests run fast, and the code stays easy to follow. The interface means the service never depends on how data is stored. The frozen model objects are safe to share across threads, and callers can't mutate stored state through returned objects.
+- **Why:** it needs no setup, tests run fast, and the code stays easy to follow. The interface means the service never depends on how data is stored. Repository tests run through a fixture, so a SQLite implementation can reuse them. The frozen model objects are safe to share across threads, and callers can't mutate stored state through returned objects.
 - **Tradeoff:** data is lost when the program exits. The next step is a `SqliteRepository` (see [Section 9](#9-scaling-path)).
 
 ### 4.2 Concurrency: per-member and per-book locks, always taken in the same order
@@ -106,16 +107,15 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 - **How the locks stay correct:**
   - A lock is created inside `add_book` / `add_member`, under a small registry lock, **before** the id is returned. A lock therefore always exists by the time anyone can use that id. Creating locks lazily ("make one if it's missing") could give two threads two different locks for the same book.
   - Looking up an id and its lock also goes through the registry lock, so a lookup never sees a half-added entity.
-  - Loans are stored in per-member and per-book indexes. Each index is only written while its lock is held, so two threads holding different locks never write the same structure.
-  - The loan-id counter has its own small lock.
-  - Read operations (`available_copies`, `loans_for`) take the matching lock and return **copies**, never live internal lists.
+  - Repository methods are each atomic via one short internal lock. Service locks make multi-step sequences atomic. Lock order: service locks, then the repository lock.
+  - Read operations that return collections create new lists, never expose live internal lists.
 - **Tradeoff:** more code and more rules to follow than a single global lock. That's why the rules are written down here and covered by tests (see [Section 6](#6-concurrency-tests)).
 - **Honest limit:** CPython's GIL means threads don't run Python code truly in parallel. The gain is that unrelated requests don't block each other, which matters most once storage involves I/O. Locks also only work inside **one process**. With several processes or servers, correctness has to come from the database (see [Section 9](#9-scaling-path)).
 
 ### 4.3 Availability is calculated from active loans, not stored as a counter
 - **Decision:** `available_copies = total_copies − number of active loans for that book`. Active loans are indexed by book and by member, so this is a quick lookup, not a scan.
 - **Why:** there's one source of truth. A separate counter could drift out of sync with the loans if one update succeeded and the other didn't.
-- **Tradeoff:** two indexes to keep up to date. Both are updated in one place, under the same locks.
+- **Tradeoff:** two indexes to keep up to date. Both are updated in one place, under the repository lock.
 
 ### 4.4 Returned loans are kept as history
 - **Decision:** a loan has a `returned_on` date. While it's `None`, the loan is active. On return, the loan leaves the active indexes and moves to history.
@@ -260,7 +260,7 @@ In-process locks only protect one running program. To scale across processes or 
 
 1. **`SqliteRepository`** (then Postgres), behind the same interface. The service doesn't change.
 2. **Last copy:** `UPDATE books SET available = available - 1 WHERE id = ? AND available > 0`, then check `rowcount`. The database makes the check and the write one atomic step.
-3. **No duplicate active loan:** a partial unique index on `(member_id, book_id) WHERE returned_on IS NULL`. The database rejects duplicates even if application code has a bug.
+3. **No duplicate active loan:** a partial unique index on `(member_id, book_id) WHERE returned_on IS NULL`. The database rejects duplicates even if application code has a bug. The in-memory duplicate guard mirrors this constraint.
 4. **3-loan limit:** check inside a transaction with a row lock on the member (`SELECT ... FOR UPDATE` in Postgres, `BEGIN IMMEDIATE` in SQLite).
 5. **IDs:** database-generated keys or UUIDs.
 
