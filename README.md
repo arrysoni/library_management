@@ -16,7 +16,7 @@ python -m pytest -v                   # run all tests
 python -m pytest tests/test_concurrency.py -v  # run only the concurrency tests
 ```
 
-Requires Python 3.10+. No third-party packages at runtime.
+Tested on Python 3.14; written for 3.10+ (uses `X | None` type syntax). No third-party packages at runtime.
 
 ### Demo output
 
@@ -31,7 +31,13 @@ Loans for member 1:
 book 1 (borrowed 2024-01-01, due 2024-01-15)
 fee: 0 cents
 fee: 150 cents
-...
+=== Rules in action ===
+rejected: NoCopiesAvailableError: no copies of book 1 are available
+rejected: AlreadyBorrowedError: member 1 already has book 2 on loan
+rejected: LoanLimitExceededError: member 3 already has 3 active loans (limit 3)
+rejected: LoanNotFoundError: member 2 has no active loan for book 2
+rejected: MemberNotFoundError: member 999 not found
+rejected: ValidationError: title: must not be blank
 === Concurrency ===
 winners: 1, rejected: 19 (NoCopiesAvailableError)
 ```
@@ -73,12 +79,15 @@ winners: 1, rejected: 19 (NoCopiesAvailableError)
 
 ```
 library/
+  __init__.py      # package marker
   models.py        # Book, Member, Loan, plus input validation
   exceptions.py    # all custom exceptions
   repository.py    # storage interface + InMemoryRepository
   service.py       # business rules + locking
 main.py            # demo script
+requirements.txt   # pytest test dependency
 tests/
+  __init__.py
   test_exceptions.py   # exception hierarchy and messages
   test_models.py       # validation and boundaries
   test_repository.py   # repository behavior and concurrency
@@ -130,6 +139,7 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
   - Lock order is member lock, then book lock, then the repository's internal lock.
   - Every check and its dependent write happen inside the same `with`; repository methods are atomic under the innermost repository lock.
   - Read operations that return collections create new lists, never expose live internal lists.
+  - `_pause_before_write` is a no-op test hook called inside the borrow locks, just before adding a loan. The last-copy, loan-limit, and duplicate-borrow tests replace it with `time.sleep(0)` to force a thread switch at that point, exposing regressions in the locks that protect those checks.
 - **Tradeoff:** more code and more rules to follow than a single global lock. That's why the rules are written down here and covered by tests (see [Section 6](#6-concurrency-tests)).
 - **Honest limit:** CPython's GIL means threads don't run Python code truly in parallel. The gain is that unrelated requests don't block each other, which matters most once storage involves I/O. Locks also only work inside **one process**. With several processes or servers, correctness has to come from the database (see [Section 9](#9-scaling-path)).
 
@@ -149,9 +159,9 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 - **Tradeoff:** ids are guessable, and they don't work across several servers. UUIDs or database-generated ids would solve both later.
 
 ### 4.6 Validation lives in model factory methods
-- **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input, then build frozen model objects. Every object is created through them.
-- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place. Frozen models are safe to share across threads, and callers can't mutate stored state through returned objects. `Loan.mark_returned` also validates, so an invalid returned loan can't exist; an already-returned loan raises `LoanNotFoundError`.
-- **Tradeoff:** callers must use `create(...)` instead of the plain constructor. That's a convention, and the README states it.
+- **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input; `Loan.create(...)` validates loan input. The factories build frozen model objects.
+- **Why:** the factories centralize input validation for normal service use. Frozen models are safe to share across threads, and callers can't mutate stored state through returned objects. `Loan.mark_returned` validates the return date; an already-returned loan raises `LoanNotFoundError`.
+- **Tradeoff:** dataclass constructors remain callable, so callers should use the factories to get validated models.
 
 ### 4.7 Dates and late fees
 - **Decision:** dates are `datetime.date` values passed in by the caller. `Loan.late_fee_cents` calculates the fee in integer cents.
@@ -228,12 +238,16 @@ LibraryError
 | No copies → error | `LibraryService.borrow` | `test_borrow_fails_when_no_copies` |
 | Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |
 | No duplicate active loan | `LibraryService.borrow` | `test_same_book_twice_rejected`, `test_same_book_after_return_ok` |
-| Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected` |
+| Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected`, `test_return_other_members_loan_rejected` |
 | Return only once | `Loan.mark_returned` | `test_mark_returned_twice_rejected` |
 | Late fee | `Loan.late_fee_cents` | `test_late_fee_boundaries` (parametrized) |
 | Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
 | Check order | `LibraryService.borrow` | `test_borrow_check_order` |
 | Last copy → exactly one winner | `LibraryService.borrow` + per-member/per-book locks | `test_last_copy_exactly_one_winner` |
+| Max 3 active loans under concurrency | per-member lock | `test_loan_limit_under_concurrency` |
+| No duplicate under concurrency | repository guard + per-member lock | `test_duplicate_borrow_under_concurrency` |
+| No deadlock; invariants hold | fixed lock order | `test_mixed_operations_no_deadlock_and_invariants` |
+| Demo runs end to end | `main.py` | `test_demo_runs` |
 
 ---
 
@@ -241,14 +255,14 @@ LibraryError
 
 All concurrency tests use a `threading.Barrier`, so every thread starts at the same moment. Without it, threads might run one after another and a broken implementation could pass by luck. Each test runs several times in a loop to catch races that only show up occasionally.
 
-Checking that the tests can fail: commit 6a added these tests before any service locks. A pause hook forces a thread switch between the checks and the write. Without locks:
+Checking that the tests can fail: `Add concurrency tests that expose the borrow race (xfail)` added these tests before any service locks. A pause hook forces a thread switch between the checks and the write. Without locks:
 
 - last copy: 2 members got the only copy (iteration 2)
 - loan limit: 9 loans went through for a member capped at 3 (iteration 0)
 - mixed operations: a book reached -1 available copies, with no forced pause at all (iteration 15)
-- duplicate borrow: passed, because the repository's duplicate guard is atomic (the safety net from 4.2)
+- duplicate borrow: passed (the repository's duplicate guard; see Section 9)
 
-Commit 6b added per-member and per-book locks and removed the xfail markers. All four tests now pass on every run, with the pause hook still forcing the worst-case thread switch.
+`Add per-member and per-book locking` added per-member and per-book locks and removed the xfail markers. All four tests pass in the repeated runs. The pause hook remains in the borrow path; the last-copy, loan-limit, and duplicate-borrow tests replace it with a forced yield.
 
 | Test | Setup | Expected |
 |---|---|---|
@@ -283,6 +297,7 @@ Commit 6b added per-member and per-book locks and removed the xfail markers. All
 | Caller-supplied dates | predictable tests | callers must pass dates |
 | Integer ids | readable | guessable; single-process only |
 | Exception hierarchy | precise tests and error handling | more classes |
+| Pause hook in the service | race tests that fail every time if a lock is removed | one no-op line of test-only code |
 
 ---
 
@@ -304,4 +319,4 @@ In-process locks only protect one running program. To scale across processes or 
 - [ ] **Waitlist (stretch):** returns put an event on a `queue.Queue`, and a background worker notifies the first waiting member. The worker stops cleanly when it receives a sentinel value. It notifies only, without borrowing automatically, so the worker never competes with other borrowers for the copy.
 - [ ] Injected clock instead of caller-supplied dates
 - [ ] `argparse` CLI (makes sense once storage persists)
-- [ ] Expose loan history through `loans_for(member_id, include_returned=True)`
+- [ ] Expose loan history through a public repository method and `loans_for(member_id, include_returned=True)`, so repository tests stop reading private attributes.
