@@ -1,6 +1,6 @@
 from datetime import date
 from queue import Queue
-from threading import Barrier, Thread
+from threading import Barrier, BrokenBarrierError, Thread
 from typing import Callable
 
 from library.exceptions import LibraryError, NoCopiesAvailableError
@@ -29,7 +29,7 @@ def _show_rejection(action: Callable[..., object], *args: object) -> None:
     except LibraryError as error:
         print(f"rejected: {type(error).__name__}: {error}")
     else:
-        raise AssertionError("expected a library rule to reject the operation")
+        raise RuntimeError("expected a library rule to reject the operation")
 
 
 def _borrow_and_return(service: LibraryService, dune_id: int, member_id: int) -> None:
@@ -82,13 +82,13 @@ def _concurrency() -> None:
     book_id = service.add_book("The Last Copy", "Demo Author", 1)
     member_ids = [service.add_member(f"Member {index}") for index in range(20)]
     barrier = Barrier(20, timeout=5)
-    outcomes: Queue[int | LibraryError] = Queue()
+    outcomes: Queue[int | LibraryError | BrokenBarrierError] = Queue()
 
     def borrow_at_once(member_id: int) -> None:
-        barrier.wait()
         try:
+            barrier.wait()
             outcomes.put(service.borrow(member_id, book_id, date(2024, 1, 1)))
-        except LibraryError as error:
+        except (LibraryError, BrokenBarrierError) as error:
             outcomes.put(error)
 
     threads = [
@@ -104,8 +104,7 @@ def _concurrency() -> None:
     unexpected_errors = [
         value
         for value in values
-        if isinstance(value, LibraryError)
-        and not isinstance(value, NoCopiesAvailableError)
+        if not isinstance(value, (int, NoCopiesAvailableError))
     ]
     if unexpected_errors:
         raise RuntimeError(f"unexpected concurrency errors: {unexpected_errors!r}")
