@@ -1,7 +1,7 @@
+from collections.abc import Callable
 from datetime import date
 from queue import Queue
 from threading import Barrier, BrokenBarrierError, Thread
-from typing import Callable
 
 from library.exceptions import LibraryError, NoCopiesAvailableError
 from library.service import LibraryService

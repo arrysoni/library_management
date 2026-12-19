@@ -43,7 +43,7 @@ class Repository(ABC):
 
     @abstractmethod
     def add_loan(self, loan: Loan) -> Loan:
-        """Store an active loan; raise ValidationError if it is already returned, or AlreadyBorrowedError if it is already active."""
+        """Store an active loan; reject returned or already-active loans."""
 
     @abstractmethod
     def find_active_loan(self, member_id: int, book_id: int) -> Loan | None:

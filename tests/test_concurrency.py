@@ -1,10 +1,10 @@
 import random
 import sys
 import time
+from collections.abc import Callable
 from datetime import date
 from queue import Empty, Queue
 from threading import Barrier, Thread
-from typing import Callable
 
 import pytest
 
@@ -85,9 +85,8 @@ def test_last_copy_exactly_one_winner(small_thread_switch_interval):
         ]
         results, errors = run_concurrently(
             50,
-            lambda index: service.borrow(
-                member_ids[index], book_id, date(2024, 1, 1)
-            ),
+            lambda index, service=service, member_ids=member_ids, book_id=book_id:
+                service.borrow(member_ids[index], book_id, date(2024, 1, 1)),
         )
         assert len(results) == 1, f"iteration {iteration}: {len(results)} winners"
         assert len(errors) == 49, (
@@ -114,9 +113,8 @@ def test_loan_limit_under_concurrency(small_thread_switch_interval):
         ]
         results, errors = run_concurrently(
             10,
-            lambda index: service.borrow(
-                member_id, book_ids[index], date(2024, 1, 1)
-            ),
+            lambda index, service=service, member_id=member_id, book_ids=book_ids:
+                service.borrow(member_id, book_ids[index], date(2024, 1, 1)),
         )
         assert len(results) == 3, (
             f"iteration {iteration}: {len(results)} winners"
@@ -144,9 +142,8 @@ def test_duplicate_borrow_under_concurrency(small_thread_switch_interval):
         book_id = service.add_book("Dune", "Frank Herbert", 10)
         results, errors = run_concurrently(
             10,
-            lambda _: service.borrow(
-                member_id, book_id, date(2024, 1, 1)
-            ),
+            lambda _, service=service, member_id=member_id, book_id=book_id:
+                service.borrow(member_id, book_id, date(2024, 1, 1)),
         )
         assert len(results) == 1, f"iteration {iteration}: {len(results)} winners"
         assert len(errors) == 9, (
@@ -175,7 +172,8 @@ def test_concurrent_double_return_exactly_one_succeeds(
 
         results, errors = run_concurrently(
             10,
-            lambda _: service.return_book(member_id, book_id, date(2024, 1, 15)),
+            lambda _, service=service, member_id=member_id, book_id=book_id:
+                service.return_book(member_id, book_id, date(2024, 1, 15)),
         )
         assert len(results) == 1, (
             f"iteration {iteration}: return results {results!r}"
@@ -208,7 +206,9 @@ def test_return_then_borrow_last_copy(small_thread_switch_interval):
         ]
         service.borrow(member_ids[0], book_id, date(2024, 1, 1))
 
-        def return_or_borrow(index: int) -> tuple[str, int]:
+        def return_or_borrow(
+            index: int, service=service, member_ids=member_ids, book_id=book_id
+        ) -> tuple[str, int]:
             if index == 0:
                 return (
                     "return",
@@ -271,7 +271,13 @@ def test_mixed_operations_no_deadlock_and_invariants(
             service.add_book(f"Book {index}", "Author", 2) for index in range(5)
         ]
 
-        def operate(thread_index: int):
+        def operate(
+            thread_index: int,
+            service=service,
+            iteration=iteration,
+            member_ids=member_ids,
+            book_ids=book_ids,
+        ) -> int:
             rng = random.Random(iteration * 20 + thread_index)
             for _ in range(50):
                 member_id = rng.choice(member_ids)

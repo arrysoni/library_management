@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 
 from library.exceptions import (
     AlreadyBorrowedError,
@@ -29,8 +30,9 @@ class LibraryService:
         self._registry_lock = threading.Lock()
         self._member_locks: dict[int, threading.Lock] = {}
         self._book_locks: dict[int, threading.Lock] = {}
-        # Test hook: tests replace this to force a thread switch between the checks and the write. No-op in normal use.
-        self._pause_before_write = lambda: None
+        # Test hook: tests replace this to force a thread switch between the checks
+        # and the write. No-op in normal use.
+        self._pause_before_write: Callable[[], None] = lambda: None
 
     def add_book(
         self, title: object, author: object, total_copies: object
