@@ -25,11 +25,26 @@ def test_title_200_ok_201_rejected():
     assert exc_info.value.field == "title"
 
 
-@pytest.mark.parametrize("title", [None, 123])
-def test_title_not_string_rejected(title):
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title", None),
+        ("title", 123),
+        ("author", None),
+        ("author", 123),
+        ("name", None),
+        ("name", 123),
+    ],
+)
+def test_non_string_fields_rejected(field, value):
     with pytest.raises(ValidationError) as exc_info:
-        Book.create(title, "Frank Herbert", 1)
-    assert exc_info.value.field == "title"
+        if field == "title":
+            Book.create(value, "Frank Herbert", 1)
+        elif field == "author":
+            Book.create("Dune", value, 1)
+        else:
+            Member.create(value)
+    assert exc_info.value.field == field
 
 
 def test_author_blank_rejected():

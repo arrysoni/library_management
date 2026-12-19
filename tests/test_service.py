@@ -239,6 +239,23 @@ def test_borrow_check_order(service):
         service.borrow(member_id, book_ids[3], date(2024, 1, 2))
 
 
+def test_return_check_order(service):
+    with pytest.raises(ValidationError) as exc_info:
+        service.return_book("x", 999, date(2024, 1, 1))
+    assert exc_info.value.field == "member_id"
+
+    with pytest.raises(MemberNotFoundError):
+        service.return_book(999, 999, date(2024, 1, 1))
+
+    member_id = service.add_member("Paul")
+    with pytest.raises(BookNotFoundError):
+        service.return_book(member_id, 999, date(2024, 1, 1))
+
+    book_id = service.add_book("Dune", "Frank Herbert", 1)
+    with pytest.raises(LoanNotFoundError):
+        service.return_book(member_id, book_id, date(1900, 1, 1))
+
+
 @pytest.mark.parametrize(
     ("operation", "field"),
     [("borrow", "borrowed_on"), ("return_book", "returned_on")],

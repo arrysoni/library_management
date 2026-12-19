@@ -239,6 +239,9 @@ LibraryError
 | Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |
 | No duplicate active loan | `LibraryService.borrow` | `test_same_book_twice_rejected`, `test_same_book_after_return_ok` |
 | Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected`, `test_return_other_members_loan_rejected` |
+| Return concurrent duplicate calls | per-member/per-book locks | `test_concurrent_double_return_exactly_one_succeeds` |
+| Return then borrow last copy | per-member/per-book locks | `test_return_then_borrow_last_copy` |
+| Return check order | `LibraryService.return_book` | `test_return_check_order` |
 | Return only once | `Loan.mark_returned` | `test_mark_returned_twice_rejected` |
 | Late fee | `Loan.late_fee_cents` | `test_late_fee_boundaries` (parametrized) |
 | Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
@@ -270,6 +273,8 @@ Checking that the tests can fail: `Add concurrency tests that expose the borrow 
 | `test_loan_limit_under_concurrency` | 1 member, 10 books, 10 threads | exactly 3 successes, 7 `LoanLimitExceededError` |
 | `test_duplicate_borrow_under_concurrency` | 1 member, 1 book with many copies, 10 threads | exactly 1 success, 9 `AlreadyBorrowedError` |
 | `test_mixed_operations_no_deadlock_and_invariants` | 10 members, 5 books, 20 threads, random operations | threads finish; copies and member loan counts remain in bounds |
+| `test_concurrent_double_return_exactly_one_succeeds` | 1 member returns the same loan in 10 threads | 1 return succeeds, 9 `LoanNotFoundError` |
+| `test_return_then_borrow_last_copy` | 1 return and 10 borrow attempts start together | return succeeds; at most 1 borrow succeeds and at most 1 active loan remains |
 
 ---
 

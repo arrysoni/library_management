@@ -12,6 +12,7 @@ from library.exceptions import (
     AlreadyBorrowedError,
     LibraryError,
     LoanLimitExceededError,
+    LoanNotFoundError,
     NoCopiesAvailableError,
 )
 from library.service import LibraryService
@@ -160,6 +161,101 @@ def test_duplicate_borrow_under_concurrency(small_thread_switch_interval):
         available_copies = service.available_copies(book_id)
         assert available_copies == 9, (
             f"iteration {iteration}: available_copies={available_copies}"
+        )
+
+
+def test_concurrent_double_return_exactly_one_succeeds(
+    small_thread_switch_interval,
+):
+    for iteration in range(20):
+        service = make_racy_service()
+        member_id = service.add_member("Paul")
+        book_id = service.add_book("Dune", "Frank Herbert", 1)
+        service.borrow(member_id, book_id, date(2024, 1, 1))
+
+        results, errors = run_concurrently(
+            10,
+            lambda _: service.return_book(member_id, book_id, date(2024, 1, 15)),
+        )
+        assert len(results) == 1, (
+            f"iteration {iteration}: return results {results!r}"
+        )
+        assert type(results[0]) is int, (
+            f"iteration {iteration}: return result {results[0]!r}"
+        )
+        assert results[0] == 0, f"iteration {iteration}: fee {results[0]!r}"
+        assert len(errors) == 9, (
+            f"iteration {iteration}: {len(errors)} errors: {errors!r}"
+        )
+        unexpected_errors = [
+            error for error in errors if not isinstance(error, LoanNotFoundError)
+        ]
+        assert not unexpected_errors, (
+            f"iteration {iteration}: unexpected errors {unexpected_errors!r}"
+        )
+        available_copies = service.available_copies(book_id)
+        assert available_copies == 1, (
+            f"iteration {iteration}: available_copies={available_copies}"
+        )
+
+
+def test_return_then_borrow_last_copy(small_thread_switch_interval):
+    for iteration in range(20):
+        service = make_racy_service()
+        book_id = service.add_book("Dune", "Frank Herbert", 1)
+        member_ids = [
+            service.add_member(f"Member {index}") for index in range(11)
+        ]
+        service.borrow(member_ids[0], book_id, date(2024, 1, 1))
+
+        def return_or_borrow(index: int) -> tuple[str, int]:
+            if index == 0:
+                return (
+                    "return",
+                    service.return_book(member_ids[0], book_id, date(2024, 1, 15)),
+                )
+            return (
+                "borrow",
+                service.borrow(member_ids[index], book_id, date(2024, 1, 15)),
+            )
+
+        results, errors = run_concurrently(11, return_or_borrow)
+        return_results = [result for result in results if result[0] == "return"]
+        borrow_results = [result for result in results if result[0] == "borrow"]
+        assert len(return_results) == 1, (
+            f"iteration {iteration}: return results {return_results!r}"
+        )
+        assert type(return_results[0][1]) is int, (
+            f"iteration {iteration}: return result {return_results[0]!r}"
+        )
+        borrow_successes = len(borrow_results)
+        assert borrow_successes in (0, 1), (
+            f"iteration {iteration}: borrow results {borrow_results!r}"
+        )
+        assert len(results) == 1 + borrow_successes, (
+            f"iteration {iteration}: results {results!r}"
+        )
+        assert len(errors) == 10 - borrow_successes, (
+            f"iteration {iteration}: errors {errors!r}"
+        )
+        unexpected_errors = [
+            error for error in errors if not isinstance(error, NoCopiesAvailableError)
+        ]
+        assert not unexpected_errors, (
+            f"iteration {iteration}: unexpected errors {unexpected_errors!r}"
+        )
+        available_copies = service.available_copies(book_id)
+        assert available_copies == 1 - borrow_successes, (
+            f"iteration {iteration}: available_copies={available_copies}, "
+            f"borrow_successes={borrow_successes}"
+        )
+        active_loans = sum(
+            loan.book_id == book_id
+            for member_id in member_ids
+            for loan in service.loans_for(member_id)
+        )
+        assert active_loans <= 1, (
+            f"iteration {iteration}: {active_loans} active loans for book {book_id}"
         )
 
 
