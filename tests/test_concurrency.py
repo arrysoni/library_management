@@ -75,10 +75,6 @@ def run_concurrently(
     return result_values, error_values
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="no service locks yet: several threads pass the copy check before any writes",
-)
 def test_last_copy_exactly_one_winner(small_thread_switch_interval):
     for iteration in range(20):
         service = make_racy_service()
@@ -108,10 +104,6 @@ def test_last_copy_exactly_one_winner(small_thread_switch_interval):
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="no service locks yet: several threads pass the limit check before any writes",
-)
 def test_loan_limit_under_concurrency(small_thread_switch_interval):
     for iteration in range(20):
         service = make_racy_service()
@@ -171,10 +163,6 @@ def test_duplicate_borrow_under_concurrency(small_thread_switch_interval):
         )
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="no service locks yet: concurrent borrows can over-lend a book; fixed in 6b",
-)
 def test_mixed_operations_no_deadlock_and_invariants(
     small_thread_switch_interval,
 ):

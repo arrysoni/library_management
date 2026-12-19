@@ -105,9 +105,11 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 - **Why it can't deadlock:** an operation never holds more than one member lock and one book lock, and always takes them in the same order (member, then book). Deadlock needs two threads each holding a lock the other wants, and a single fixed order makes that impossible.
 - **Why it scales better than one global lock:** with a single lock, every request waits in one line, even two members borrowing two different books. With per-entity locks, only requests touching the *same* member or the *same* book wait for each other.
 - **How the locks stay correct:**
-  - A lock is created inside `add_book` / `add_member`, under a small registry lock, **before** the id is returned. A lock therefore always exists by the time anyone can use that id. Creating locks lazily ("make one if it's missing") could give two threads two different locks for the same book.
-  - Looking up an id and its lock also goes through the registry lock, so a lookup never sees a half-added entity.
-  - Repository methods are each atomic via one short internal lock. Service locks make multi-step sequences atomic. Lock order: service locks, then the repository lock.
+  - `add_book` / `add_member` create the entity and its per-entity lock under the registry lock before returning the id.
+  - Looking up an id's lock also uses the registry lock; a missing lock means the id is unknown.
+  - Never take the registry lock while holding a member or book lock.
+  - Lock order is member lock, then book lock, then the repository's internal lock.
+  - Every check and its dependent write happen inside the same `with`; repository methods are atomic under the innermost repository lock.
   - Read operations that return collections create new lists, never expose live internal lists.
 - **Tradeoff:** more code and more rules to follow than a single global lock. That's why the rules are written down here and covered by tests (see [Section 6](#6-concurrency-tests)).
 - **Honest limit:** CPython's GIL means threads don't run Python code truly in parallel. The gain is that unrelated requests don't block each other, which matters most once storage involves I/O. Locks also only work inside **one process**. With several processes or servers, correctness has to come from the database (see [Section 9](#9-scaling-path)).
@@ -212,7 +214,7 @@ LibraryError
 | Late fee | `Loan.late_fee_cents` | `test_late_fee_boundaries` (parametrized) |
 | Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
 | Check order | `LibraryService.borrow` | `test_borrow_check_order` |
-| Last copy → exactly one winner | `LibraryService.borrow` + locks | `test_last_copy_exactly_one_winner` |
+| Last copy → exactly one winner | `LibraryService.borrow` + per-member/per-book locks | `test_last_copy_exactly_one_winner` |
 
 ---
 
@@ -220,7 +222,14 @@ LibraryError
 
 All concurrency tests use a `threading.Barrier`, so every thread starts at the same moment. Without it, threads might run one after another and a broken implementation could pass by luck. Each test runs several times in a loop to catch races that only show up occasionally.
 
-Commit 6a adds these tests before any service locks. A pause hook forces a thread switch between the checks and the write. The last-copy and loan-limit tests are marked xfail(strict=True): they are expected to fail, and the suite fails if they ever pass. The duplicate-borrow test already passes because the repository's duplicate guard is atomic. Without locks, the random mixed-operations test also over-lent a book (available copies -1) with no forced thread switch, so it is marked xfail (not strict) until 6b.
+Checking that the tests can fail: commit 6a added these tests before any service locks. A pause hook forces a thread switch between the checks and the write. Without locks:
+
+- last copy: 2 members got the only copy (iteration 2)
+- loan limit: 9 loans went through for a member capped at 3 (iteration 0)
+- mixed operations: a book reached -1 available copies, with no forced pause at all (iteration 15)
+- duplicate borrow: passed, because the repository's duplicate guard is atomic (the safety net from 4.2)
+
+Commit 6b added per-member and per-book locks and removed the xfail markers. All four tests now pass on every run, with the pause hook still forcing the worst-case thread switch.
 
 | Test | Setup | Expected |
 |---|---|---|
@@ -228,8 +237,6 @@ Commit 6a adds these tests before any service locks. A pause hook forces a threa
 | `test_loan_limit_under_concurrency` | 1 member, 10 books, 10 threads | exactly 3 successes, 7 `LoanLimitExceededError` |
 | `test_duplicate_borrow_under_concurrency` | 1 member, 1 book with many copies, 10 threads | exactly 1 success, 9 `AlreadyBorrowedError` |
 | `test_mixed_operations_no_deadlock_and_invariants` | 10 members, 5 books, 20 threads, random operations | threads finish; copies and member loan counts remain in bounds |
-
-**Checking that the tests can fail (to be done):** temporarily remove the locks and add `time.sleep(0)` between the check and the write, which forces a thread switch at the worst moment. `test_last_copy_exactly_one_winner` should then fail with more than one winner. Restore the locks and confirm it passes again. A concurrency test that has never failed proves little.
 
 ---
 
