@@ -18,6 +18,8 @@ class LibraryService:
     def __init__(self, repository: Repository | None = None) -> None:
         """Initialize the service with an in-memory repository by default."""
         self._repository = repository if repository is not None else InMemoryRepository()
+        # Test hook: tests replace this to force a thread switch between the checks and the write. No-op in normal use.
+        self._pause_before_write = lambda: None
 
     def add_book(
         self, title: object, author: object, total_copies: object
@@ -60,6 +62,7 @@ class LibraryService:
             <= 0
         ):
             raise NoCopiesAvailableError(loan.book_id)
+        self._pause_before_write()
         stored_loan = self._repository.add_loan(loan)
         if stored_loan.id is None:
             raise RuntimeError("repository did not assign a loan id")

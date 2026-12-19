@@ -220,12 +220,14 @@ LibraryError
 
 All concurrency tests use a `threading.Barrier`, so every thread starts at the same moment. Without it, threads might run one after another and a broken implementation could pass by luck. Each test runs several times in a loop to catch races that only show up occasionally.
 
+Commit 6a adds these tests before any service locks. A pause hook forces a thread switch between the checks and the write. The last-copy and loan-limit tests are marked xfail(strict=True): they are expected to fail, and the suite fails if they ever pass. The duplicate-borrow test already passes because the repository's duplicate guard is atomic. Without locks, the random mixed-operations test also over-lent a book (available copies -1) with no forced thread switch, so it is marked xfail (not strict) until 6b.
+
 | Test | Setup | Expected |
 |---|---|---|
 | `test_last_copy_exactly_one_winner` | 1 book with 1 copy, 50 members, 50 threads | exactly 1 success, 49 `NoCopiesAvailableError`, `available_copies == 0` |
 | `test_loan_limit_under_concurrency` | 1 member, 10 books, 10 threads | exactly 3 successes, 7 `LoanLimitExceededError` |
 | `test_duplicate_borrow_under_concurrency` | 1 member, 1 book with many copies, 10 threads | exactly 1 success, 9 `AlreadyBorrowedError` |
-| `test_no_deadlock_mixed_operations` | many members and books, random borrows and returns | every thread finishes within a timeout |
+| `test_mixed_operations_no_deadlock_and_invariants` | 10 members, 5 books, 20 threads, random operations | threads finish; copies and member loan counts remain in bounds |
 
 **Checking that the tests can fail (to be done):** temporarily remove the locks and add `time.sleep(0)` between the check and the write, which forces a thread switch at the worst moment. `test_last_copy_exactly_one_winner` should then fail with more than one winner. Restore the locks and confirm it passes again. A concurrency test that has never failed proves little.
 
