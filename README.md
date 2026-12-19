@@ -11,7 +11,9 @@ A small, thread-safe library system in Python. Members borrow and return books, 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt      # only pytest
+pip install -r requirements-dev.txt  # pytest, ruff, mypy
 python main.py                        # run the demo
+ruff check . && mypy
 python -m pytest -v                   # run all tests
 python -m pytest tests/test_concurrency.py -v  # run only the concurrency tests
 ```
