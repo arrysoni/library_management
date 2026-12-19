@@ -1,5 +1,7 @@
 # Library Management System
 
+[![CI](https://github.com/arrysoni/library_management/actions/workflows/ci.yml/badge.svg)](https://github.com/arrysoni/library_management/actions/workflows/ci.yml)
+
 A small, thread-safe library system in Python. Members borrow and return books, the service enforces the lending rules, and late fees are calculated in integer cents. Storage is in-memory behind a repository interface, so a database can replace it later without touching the business logic.
 
 **Guiding principle: correctness first, then scalability.** Every design choice below is correct first. Among the correct options, I picked the one that lets the most work run in parallel.
