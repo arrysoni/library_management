@@ -20,7 +20,7 @@ python -m pytest -v                   # run all tests
 python -m pytest tests/test_concurrency.py -v  # run only the concurrency tests
 ```
 
-Tested on Python 3.14; written for 3.10+ (uses `X | None` type syntax). No third-party packages at runtime.
+Tested in CI on Python 3.10–3.14. No third-party packages at runtime.
 
 ### Demo output
 
