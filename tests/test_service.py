@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -134,6 +134,22 @@ def test_failed_return_keeps_loan_active(service):
     assert service.available_copies(book_id) == available_before
 
 
+def test_return_other_members_loan_rejected(service):
+    member_a = service.add_member("Paul")
+    member_b = service.add_member("Jessica")
+    book_id = service.add_book("Dune", "Frank Herbert", 1)
+    service.borrow(member_a, book_id, date(2024, 1, 1))
+    available_before = service.available_copies(book_id)
+
+    with pytest.raises(LoanNotFoundError):
+        service.return_book(member_b, book_id, date(2024, 1, 2))
+
+    active_loans = service.loans_for(member_a)
+    assert len(active_loans) == 1
+    assert active_loans[0].is_active
+    assert service.available_copies(book_id) == available_before
+
+
 @pytest.mark.parametrize("operation", ["borrow", "return_book", "loans_for"])
 def test_unknown_member_rejected(service, operation):
     member_id = 999
@@ -201,6 +217,10 @@ def test_bool_id_rejected(service, operation, field):
 
 
 def test_borrow_check_order(service):
+    with pytest.raises(ValidationError) as exc_info:
+        service.borrow("x", 999, date(2024, 1, 1))
+    assert exc_info.value.field == "member_id"
+
     with pytest.raises(MemberNotFoundError):
         service.borrow(999, 999, date(2024, 1, 1))
 
@@ -217,6 +237,25 @@ def test_borrow_check_order(service):
         service.borrow(member_id, book_ids[0], date(2024, 1, 2))
     with pytest.raises(LoanLimitExceededError):
         service.borrow(member_id, book_ids[3], date(2024, 1, 2))
+
+
+@pytest.mark.parametrize(
+    ("operation", "field"),
+    [("borrow", "borrowed_on"), ("return_book", "returned_on")],
+)
+def test_service_rejects_datetime(service, operation, field):
+    member_id = service.add_member("Paul")
+    book_id = service.add_book("Dune", "Frank Herbert", 1)
+    if operation == "return_book":
+        service.borrow(member_id, book_id, date(2024, 1, 1))
+
+    with pytest.raises(ValidationError) as exc_info:
+        if operation == "borrow":
+            service.borrow(member_id, book_id, datetime(2024, 1, 1))
+        else:
+            service.return_book(member_id, book_id, datetime(2024, 1, 1))
+
+    assert exc_info.value.field == field
 
 
 def test_loans_for_returns_only_active_loans(service):

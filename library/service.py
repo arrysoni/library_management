@@ -12,7 +12,8 @@ MAX_ACTIVE_LOANS = 3
 
 
 class LibraryService:
-    """Business rules for the library. Not thread-safe yet: per-member and per-book locks are added in the next commit."""
+    """Business rules for the library. Not thread-safe yet: per-member and per-book
+    locks are added in the next commit."""
 
     def __init__(self, repository: Repository | None = None) -> None:
         """Initialize the service with an in-memory repository by default."""
