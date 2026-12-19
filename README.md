@@ -12,11 +12,29 @@ A small, thread-safe library system in Python. Members borrow and return books, 
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt      # only pytest
 python main.py                        # run the demo
-pytest -v                             # run all tests
-pytest tests/test_concurrency.py -v   # run only the concurrency tests
+python -m pytest -v                   # run all tests
+python -m pytest tests/test_concurrency.py -v  # run only the concurrency tests
 ```
 
 Requires Python 3.10+. No third-party packages at runtime.
+
+### Demo output
+
+```text
+=== Setup ===
+Books: Dune (id 1, 1 copy), Foundation (id 2, 2 copies)
+Members: 1, 2, 3
+=== Borrow and return ===
+Available copies before borrow: 1
+Available copies after borrow: 0
+Loans for member 1:
+book 1 (borrowed 2024-01-01, due 2024-01-15)
+fee: 0 cents
+fee: 150 cents
+...
+=== Concurrency ===
+winners: 1, rejected: 19 (NoCopiesAvailableError)
+```
 
 ---
 
@@ -67,6 +85,7 @@ tests/
   test_service.py      # business rules
   test_late_fees.py    # fee boundaries
   test_concurrency.py  # race-condition tests
+  test_main.py         # demo smoke test
 ```
 
 **Dependency direction:** `main → service → repository → models`. `exceptions` can be used by every layer.
