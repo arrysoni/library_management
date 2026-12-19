@@ -1,0 +1,273 @@
+# Library Management System
+
+A small, thread-safe library system in Python. Members borrow and return books, the service enforces the lending rules, and late fees are calculated in integer cents. Storage is in-memory behind a repository interface, so a database can replace it later without touching the business logic.
+
+**Guiding principle: correctness first, then scalability.** Every design choice below is correct first. Among the correct options, I picked the one that lets the most work run in parallel.
+
+---
+
+## 1. Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt      # only pytest
+python main.py                        # run the demo
+pytest -v                             # run all tests
+pytest tests/test_concurrency.py -v   # run only the concurrency tests
+```
+
+Requires Python 3.10+. No third-party packages at runtime.
+
+---
+
+## 2. What the system does
+
+### Data
+| Entity | Field | Rules |
+|---|---|---|
+| Book | `title` | required, trimmed, ≤ 200 characters |
+| Book | `author` | required, trimmed |
+| Book | `total_copies` | integer, ≥ 1 |
+| Member | `name` | required, trimmed, ≤ 100 characters |
+
+### Operations
+| Operation | Returns |
+|---|---|
+| `add_book(title, author, total_copies)` | new book id |
+| `add_member(name)` | new member id |
+| `borrow(member_id, book_id, borrowed_on)` | new loan id |
+| `return_book(member_id, book_id, returned_on)` | late fee in cents |
+| `available_copies(book_id)` | number of copies on the shelf |
+| `loans_for(member_id)` | the member's active loans |
+
+### Rules
+1. A book can't be borrowed if no copies are left.
+2. A member can have at most 3 active loans.
+3. A member can't borrow the same book again while the first loan is active.
+4. A member can only return a book they actually borrowed.
+5. The loan period is 14 days, and the late fee is 25 cents per day late. Returning on day 14 costs 0; returning on day 15 costs 25.
+6. An unknown member id or book id raises an error.
+7. The service can be called from many threads at once. If several members try to borrow the last copy at the same time, exactly one succeeds.
+
+---
+
+## 3. Project layout
+
+```
+library/
+  models.py        # Book, Member, Loan, plus input validation
+  exceptions.py    # all custom exceptions
+  repository.py    # storage interface + InMemoryRepository
+  service.py       # business rules + locking
+main.py            # demo script
+tests/
+  test_exceptions.py   # exception hierarchy and messages
+  test_models.py       # validation and boundaries
+  test_service.py      # business rules
+  test_late_fees.py    # fee boundaries
+  test_concurrency.py  # race-condition tests
+```
+
+**Dependency direction:** `main → service → repository → models`. `exceptions` can be used by every layer.
+
+**Why layers?** Each file has one job, so each can be understood, tested, and replaced separately:
+- **models** know what valid data looks like, and nothing about storage or rules.
+- **repository** knows how to store and find data, and nothing about rules.
+- **service** knows the rules and handles thread safety, and nothing about how data is stored.
+- **main** only shows the system working.
+
+Swapping in-memory storage for SQLite means writing one new repository class. The service and its tests don't change.
+
+---
+
+## 4. Design decisions
+
+Every decision follows the same format: **Decision → Why → Tradeoff**.
+
+### 4.1 Storage: in-memory, behind a repository interface
+- **Decision:** a `Repository` interface (abstract base class) with one implementation, `InMemoryRepository`, built on Python dicts.
+- **Why:** it needs no setup, tests run fast, and the code stays easy to follow. The interface means the service never depends on how data is stored.
+- **Tradeoff:** data is lost when the program exits. The next step is a `SqliteRepository` (see [Section 9](#9-scaling-path)).
+
+### 4.2 Concurrency: per-member and per-book locks, always taken in the same order
+- **Decision:** every member and every book gets its own lock. Any operation that touches a member and a book takes the **member lock first, then the book lock**, and holds both for the whole check-then-act sequence.
+- **Why it's correct:** each rule depends on only one member and one book:
+
+  | Rule | Depends on | Protected by |
+  |---|---|---|
+  | Max 3 active loans | the member's active loans | member lock |
+  | No duplicate active loan | the member's active loans | member lock |
+  | Return only what you borrowed | the member's active loans | member lock |
+  | Copies available | the book's active loans | book lock |
+
+  The checks and the write that depends on them happen while both locks are held, so no other thread can change that state in between. Two threads racing for the last copy need the same book lock, so one has to wait. By the time it gets the lock, the copy is gone and it fails correctly.
+- **Why it can't deadlock:** an operation never holds more than one member lock and one book lock, and always takes them in the same order (member, then book). Deadlock needs two threads each holding a lock the other wants, and a single fixed order makes that impossible.
+- **Why it scales better than one global lock:** with a single lock, every request waits in one line, even two members borrowing two different books. With per-entity locks, only requests touching the *same* member or the *same* book wait for each other.
+- **How the locks stay correct:**
+  - A lock is created inside `add_book` / `add_member`, under a small registry lock, **before** the id is returned. A lock therefore always exists by the time anyone can use that id. Creating locks lazily ("make one if it's missing") could give two threads two different locks for the same book.
+  - Looking up an id and its lock also goes through the registry lock, so a lookup never sees a half-added entity.
+  - Loans are stored in per-member and per-book indexes. Each index is only written while its lock is held, so two threads holding different locks never write the same structure.
+  - The loan-id counter has its own small lock.
+  - Read operations (`available_copies`, `loans_for`) take the matching lock and return **copies**, never live internal lists.
+- **Tradeoff:** more code and more rules to follow than a single global lock. That's why the rules are written down here and covered by tests (see [Section 6](#6-concurrency-tests)).
+- **Honest limit:** CPython's GIL means threads don't run Python code truly in parallel. The gain is that unrelated requests don't block each other, which matters most once storage involves I/O. Locks also only work inside **one process**. With several processes or servers, correctness has to come from the database (see [Section 9](#9-scaling-path)).
+
+### 4.3 Availability is calculated from active loans, not stored as a counter
+- **Decision:** `available_copies = total_copies − number of active loans for that book`. Active loans are indexed by book and by member, so this is a quick lookup, not a scan.
+- **Why:** there's one source of truth. A separate counter could drift out of sync with the loans if one update succeeded and the other didn't.
+- **Tradeoff:** two indexes to keep up to date. Both are updated in one place, under the same locks.
+
+### 4.4 Returned loans are kept as history
+- **Decision:** a loan has a `returned_on` date. While it's `None`, the loan is active. On return, the loan leaves the active indexes and moves to history.
+- **Why:** no data is thrown away, so features like "borrowing history" or reports can be added later.
+- **Tradeoff:** memory grows over time. Fine for this scope, and a database would handle it.
+
+### 4.5 IDs: incrementing integers
+- **Decision:** ids start at 1 and count up, generated under a lock.
+- **Why:** easy to read in tests, logs, and the demo. The lock guarantees two threads never get the same id.
+- **Tradeoff:** ids are guessable, and they don't work across several servers. UUIDs or database-generated ids would solve both later.
+
+### 4.6 Validation lives in model factory methods
+- **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input, then build the object. Every object is created through them.
+- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place.
+- **Tradeoff:** callers must use `create(...)` instead of the plain constructor. That's a convention, and the README states it.
+
+### 4.7 Dates and late fees
+- **Decision:** dates are `datetime.date` values passed in by the caller. The fee is integer cents.
+
+  ```
+  days_kept = (returned_on − borrowed_on).days
+  days_late = max(0, days_kept − 14)
+  fee_cents = days_late × 25
+  ```
+- **Why:**
+  - `date` instead of `datetime`: the rules are in whole days, so time zones and times of day would only add bugs.
+  - **Caller passes the date** instead of the code reading the system clock: tests can use any date and always get the same result.
+  - **Integer cents** instead of floats: floats can't represent money exactly (`0.1 + 0.2 != 0.3`), and integers always add up correctly.
+  - The values `14` and `25` are named constants (`LOAN_PERIOD_DAYS`, `LATE_FEE_CENTS_PER_DAY`), so they're easy to find and change.
+- **Tradeoff:** callers must always pass a date. A real system would inject a clock.
+
+  | Returned after | Fee (cents) |
+  |---|---|
+  | 0 days (same day) | 0 |
+  | 14 days | 0 |
+  | 15 days | 25 |
+  | 20 days | 150 |
+  | before the borrow date | `InvalidDateError` |
+
+### 4.8 Custom exception hierarchy
+```
+LibraryError
+├── ValidationError          bad input (empty title, too long, bad copy count)
+├── NotFoundError
+│   ├── BookNotFoundError
+│   └── MemberNotFoundError
+├── RuleViolationError
+│   ├── NoCopiesAvailableError
+│   ├── LoanLimitExceededError
+│   ├── AlreadyBorrowedError
+│   └── LoanNotFoundError    returning a book that wasn't borrowed
+└── InvalidDateError         return date before the borrow date
+```
+- **Why:** each failure has its own type, so tests check exactly what went wrong (`pytest.raises(LoanLimitExceededError)`) instead of matching message text. Callers can catch a whole group (`except NotFoundError`) or everything (`except LibraryError`).
+- **Tradeoff:** more classes, but each is one line.
+
+### 4.9 Fixed order of checks
+`borrow` checks, in this order:
+1. Member exists → `MemberNotFoundError`
+2. Book exists → `BookNotFoundError`
+3. Member doesn't already have this book → `AlreadyBorrowedError`
+4. Member has fewer than 3 active loans → `LoanLimitExceededError`
+5. A copy is available → `NoCopiesAvailableError`
+
+`return_book` checks:
+1. Member exists → `MemberNotFoundError`
+2. Book exists → `BookNotFoundError`
+3. Member has an active loan for this book → `LoanNotFoundError`
+4. `returned_on` isn't before `borrowed_on` → `InvalidDateError`
+
+- **Why:** when more than one thing is wrong, the error is always the same, so behavior is predictable and testable. Existence checks come first because nothing else makes sense for an id that doesn't exist. Checks about the member come before checks about the book's stock because they describe the member's own mistake.
+- **Tradeoff:** none really. It's a choice that just has to be written down and tested.
+
+---
+
+## 5. Rules → where they're enforced → tests
+
+| Rule | Enforced in | Test |
+|---|---|---|
+| Title required, trimmed, ≤ 200 | `Book.create` | `test_title_blank_rejected`, `test_title_trimmed`, `test_title_200_ok_201_rejected` |
+| Author required, trimmed | `Book.create` | `test_author_blank_rejected` |
+| Copies integer ≥ 1 | `Book.create` | `test_copies_zero_rejected`, `test_copies_bool_rejected`, `test_copies_float_rejected` |
+| Name required, trimmed, ≤ 100 | `Member.create` | `test_name_blank_rejected`, `test_name_100_ok_101_rejected` |
+| Exception hierarchy and messages | `library.exceptions` | `test_exception_hierarchy`, `test_exception_attributes_and_messages` |
+| No copies → error | `LibraryService.borrow` | `test_borrow_fails_when_no_copies` |
+| Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |
+| No duplicate active loan | `LibraryService.borrow` | `test_same_book_twice_rejected`, `test_same_book_after_return_ok` |
+| Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected` |
+| Late fee | `LibraryService.return_book` | `test_late_fee_boundaries` (parametrized) |
+| Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
+| Check order | `LibraryService.borrow` | `test_borrow_check_order` |
+| Last copy → exactly one winner | `LibraryService.borrow` + locks | `test_last_copy_exactly_one_winner` |
+
+---
+
+## 6. Concurrency tests
+
+All concurrency tests use a `threading.Barrier`, so every thread starts at the same moment. Without it, threads might run one after another and a broken implementation could pass by luck. Each test runs several times in a loop to catch races that only show up occasionally.
+
+| Test | Setup | Expected |
+|---|---|---|
+| `test_last_copy_exactly_one_winner` | 1 book with 1 copy, 50 members, 50 threads | exactly 1 success, 49 `NoCopiesAvailableError`, `available_copies == 0` |
+| `test_loan_limit_under_concurrency` | 1 member, 10 books, 10 threads | exactly 3 successes, 7 `LoanLimitExceededError` |
+| `test_duplicate_borrow_under_concurrency` | 1 member, 1 book with many copies, 10 threads | exactly 1 success, 9 `AlreadyBorrowedError` |
+| `test_no_deadlock_mixed_operations` | many members and books, random borrows and returns | every thread finishes within a timeout |
+
+**Checking that the tests can fail (to be done):** temporarily remove the locks and add `time.sleep(0)` between the check and the write, which forces a thread switch at the worst moment. `test_last_copy_exactly_one_winner` should then fail with more than one winner. Restore the locks and confirm it passes again. A concurrency test that has never failed proves little.
+
+---
+
+## 7. Assumptions
+
+- Day counting: the due date is `borrowed_on + 14 days`. Returning on that date is on time.
+- A return dated before the borrow date is an error (`InvalidDateError`), not a fee of 0.
+- `loans_for` returns **active** loans only. History is kept but not exposed yet.
+- Length limits apply **after** trimming. `"   "` trims to empty and is rejected.
+- `total_copies` must be a real `int`. `True` is rejected (in Python `bool` is a subclass of `int`), and so is `3.0`.
+- No length limit was given for `author`, so it's required and trimmed with no maximum.
+- Duplicate titles and duplicate member names are allowed. They're different books or people with different ids.
+- `total_copies` can't be changed after a book is added (no operation for it was requested).
+
+---
+
+## 8. Tradeoffs at a glance
+
+| Choice | What it gives | What it costs |
+|---|---|---|
+| In-memory storage | speed, simplicity, fast tests | data lost on exit |
+| Per-entity locks | correct, and unrelated requests run in parallel | more rules to follow than one global lock |
+| Availability calculated from loans | one source of truth | two indexes to maintain |
+| Caller-supplied dates | predictable tests | callers must pass dates |
+| Integer ids | readable | guessable; single-process only |
+| Exception hierarchy | precise tests and error handling | more classes |
+
+---
+
+## 9. Scaling path
+
+In-process locks only protect one running program. To scale across processes or servers, move the guarantees into the database:
+
+1. **`SqliteRepository`** (then Postgres), behind the same interface. The service doesn't change.
+2. **Last copy:** `UPDATE books SET available = available - 1 WHERE id = ? AND available > 0`, then check `rowcount`. The database makes the check and the write one atomic step.
+3. **No duplicate active loan:** a partial unique index on `(member_id, book_id) WHERE returned_on IS NULL`. The database rejects duplicates even if application code has a bug.
+4. **3-loan limit:** check inside a transaction with a row lock on the member (`SELECT ... FOR UPDATE` in Postgres, `BEGIN IMMEDIATE` in SQLite).
+5. **IDs:** database-generated keys or UUIDs.
+
+---
+
+## 10. Next steps
+
+- [ ] `SqliteRepository` (same interface, no service changes)
+- [ ] **Waitlist (stretch):** returns put an event on a `queue.Queue`, and a background worker notifies the first waiting member. The worker stops cleanly when it receives a sentinel value. It notifies only, without borrowing automatically, so the worker never competes with other borrowers for the copy.
+- [ ] Injected clock instead of caller-supplied dates
+- [ ] `argparse` CLI (makes sense once storage persists)
+- [ ] Expose loan history through `loans_for(member_id, include_returned=True)`
