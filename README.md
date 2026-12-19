@@ -86,7 +86,7 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 
 ### 4.1 Storage: in-memory, behind a repository interface
 - **Decision:** a `Repository` interface (abstract base class) with one implementation, `InMemoryRepository`, built on Python dicts.
-- **Why:** it needs no setup, tests run fast, and the code stays easy to follow. The interface means the service never depends on how data is stored.
+- **Why:** it needs no setup, tests run fast, and the code stays easy to follow. The interface means the service never depends on how data is stored. The frozen model objects are safe to share across threads, and callers can't mutate stored state through returned objects.
 - **Tradeoff:** data is lost when the program exits. The next step is a `SqliteRepository` (see [Section 9](#9-scaling-path)).
 
 ### 4.2 Concurrency: per-member and per-book locks, always taken in the same order
@@ -128,12 +128,12 @@ Every decision follows the same format: **Decision → Why → Tradeoff**.
 - **Tradeoff:** ids are guessable, and they don't work across several servers. UUIDs or database-generated ids would solve both later.
 
 ### 4.6 Validation lives in model factory methods
-- **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input, then build the object. Every object is created through them.
-- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place.
+- **Decision:** `Book.create(...)` and `Member.create(...)` trim and validate input, then build frozen model objects. Every object is created through them.
+- **Why:** an invalid `Book` or `Member` can never exist, and the validation rules live in one place. Frozen models are safe to share across threads, and callers can't mutate stored state through returned objects.
 - **Tradeoff:** callers must use `create(...)` instead of the plain constructor. That's a convention, and the README states it.
 
 ### 4.7 Dates and late fees
-- **Decision:** dates are `datetime.date` values passed in by the caller. The fee is integer cents.
+- **Decision:** dates are `datetime.date` values passed in by the caller. `Loan.late_fee_cents` calculates the fee in integer cents.
 
   ```
   days_kept = (returned_on − borrowed_on).days
@@ -204,7 +204,7 @@ LibraryError
 | Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |
 | No duplicate active loan | `LibraryService.borrow` | `test_same_book_twice_rejected`, `test_same_book_after_return_ok` |
 | Return only what you borrowed | `LibraryService.return_book` | `test_return_without_loan_rejected`, `test_double_return_rejected` |
-| Late fee | `LibraryService.return_book` | `test_late_fee_boundaries` (parametrized) |
+| Late fee | `Loan.late_fee_cents` | `test_late_fee_boundaries` (parametrized) |
 | Unknown ids | `LibraryService` (all operations) | `test_unknown_member_rejected`, `test_unknown_book_rejected` |
 | Check order | `LibraryService.borrow` | `test_borrow_check_order` |
 | Last copy → exactly one winner | `LibraryService.borrow` + locks | `test_last_copy_exactly_one_winner` |
