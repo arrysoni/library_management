@@ -174,6 +174,7 @@ LibraryError
 
 ### 4.9 Fixed order of checks
 `borrow` checks, in this order:
+0. Input types: ids are exact `int` values and dates are real `date` values → `ValidationError`
 1. Member exists → `MemberNotFoundError`
 2. Book exists → `BookNotFoundError`
 3. Member doesn't already have this book → `AlreadyBorrowedError`
@@ -181,12 +182,14 @@ LibraryError
 5. A copy is available → `NoCopiesAvailableError`
 
 `return_book` checks:
+0. Input types: ids are exact `int` values and dates are real `date` values → `ValidationError`
 1. Member exists → `MemberNotFoundError`
 2. Book exists → `BookNotFoundError`
 3. Member has an active loan for this book → `LoanNotFoundError`
 4. `returned_on` isn't before `borrowed_on` → `InvalidDateError`
 
 - **Why:** when more than one thing is wrong, the error is always the same, so behavior is predictable and testable. Existence checks come first because nothing else makes sense for an id that doesn't exist. Checks about the member come before checks about the book's stock because they describe the member's own mistake.
+- `True == 1` in Python, so without the exact-int check, `True` would match id `1`.
 - **Tradeoff:** none really. It's a choice that just has to be written down and tested.
 
 ---
@@ -199,6 +202,7 @@ LibraryError
 | Author required, trimmed | `Book.create` | `test_author_blank_rejected` |
 | Copies integer ≥ 1 | `Book.create` | `test_copies_zero_rejected`, `test_copies_bool_rejected`, `test_copies_float_rejected` |
 | Name required, trimmed, ≤ 100 | `Member.create` | `test_name_blank_rejected`, `test_name_100_ok_101_rejected` |
+| Ids must be real ints | `LibraryService` (all operations) | `test_bool_id_rejected` |
 | Exception hierarchy and messages | `library.exceptions` | `test_exception_hierarchy`, `test_exception_attributes_and_messages` |
 | No copies → error | `LibraryService.borrow` | `test_borrow_fails_when_no_copies` |
 | Max 3 active loans | `LibraryService.borrow` | `test_fourth_loan_rejected`, `test_can_borrow_again_after_return` |

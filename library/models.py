@@ -22,14 +22,14 @@ def _clean_text(field: str, value: object, max_length: int | None = None) -> str
     return cleaned
 
 
-def _check_date(field: str, value: object) -> date:
+def check_date(field: str, value: object) -> date:
     # datetime subclasses date, so reject it explicitly.
     if not isinstance(value, date) or isinstance(value, datetime):
         raise ValidationError(field, "must be a date")
     return value
 
 
-def _check_int(field: str, value: object) -> int:
+def check_int(field: str, value: object) -> int:
     # bool is a subclass of int, so use an exact type check.
     if type(value) is not int:
         raise ValidationError(field, "must be an integer")
@@ -50,7 +50,7 @@ class Book:
         """Build a book after validating its input."""
         cleaned_title = _clean_text("title", title, MAX_TITLE_LENGTH)
         cleaned_author = _clean_text("author", author)
-        total_copies = _check_int("total_copies", total_copies)
+        total_copies = check_int("total_copies", total_copies)
         if total_copies < 1:
             raise ValidationError("total_copies", "must be at least 1")
         return cls(cleaned_title, cleaned_author, total_copies)
@@ -83,9 +83,9 @@ class Loan:
     def create(cls, member_id: object, book_id: object, borrowed_on: object) -> Loan:
         """Build a loan after validating its identifiers and date."""
         return cls(
-            _check_int("member_id", member_id),
-            _check_int("book_id", book_id),
-            _check_date("borrowed_on", borrowed_on),
+            check_int("member_id", member_id),
+            check_int("book_id", book_id),
+            check_date("borrowed_on", borrowed_on),
         )
 
     @property
@@ -97,7 +97,7 @@ class Loan:
         return self.borrowed_on + timedelta(days=LOAN_PERIOD_DAYS)
 
     def _check_return_date(self, returned_on: object) -> date:
-        valid_return_date = _check_date("returned_on", returned_on)
+        valid_return_date = check_date("returned_on", returned_on)
         if valid_return_date < self.borrowed_on:
             raise InvalidDateError(self.borrowed_on, valid_return_date)
         return valid_return_date
