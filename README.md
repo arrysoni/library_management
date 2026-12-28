@@ -8,19 +8,30 @@ A small, thread-safe library system in Python. Members borrow and return books, 
 
 ---
 
-## 1. Quick start
+## 1. Quick start (macOS)
+
+These commands are written for macOS (Terminal, zsh). On a Mac, use `python3`; plain `python` may not exist outside a virtual environment.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt      # only pytest
-pip install -r requirements-dev.txt  # pytest, ruff, mypy
-python main.py                        # run the demo
-ruff check . && mypy
-python -m pytest -v                   # run all tests
-python -m pytest tests/test_concurrency.py -v  # run only the concurrency tests
+# Set up (one time)
+python3 -m venv .venv
+source .venv/bin/activate              # your prompt should now start with (.venv)
+pip install -r requirements-dev.txt    # pytest, ruff, mypy (includes everything in requirements.txt)
+
+# Run
+python3 main.py                        # run the demo
+
+# Check
+ruff check . && mypy                   # lint + strict type check
+python3 -m pytest -v                   # run all tests
+python3 -m pytest tests/test_concurrency.py -v   # run only the concurrency tests
 ```
 
-Tested in CI on Python 3.10–3.14. No third-party packages at runtime.
+To run the demo and tests without the dev tools, `pip install -r requirements.txt` (only pytest) is enough.
+
+In a new terminal window, run `source .venv/bin/activate` again before the other commands.
+
+Tested in CI on Python 3.10–3.14.
 
 ### Demo output
 
