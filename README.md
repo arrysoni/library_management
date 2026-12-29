@@ -322,7 +322,7 @@ Checking that the tests can fail: `Add concurrency tests that expose the borrow 
 - `total_copies` must be a real `int`. `True` is rejected (in Python `bool` is a subclass of `int`), and so is `3.0`.
 - No length limit was given for `author`, so it's required and trimmed with no maximum.
 - Duplicate titles and duplicate member names are allowed. They're different books or people with different ids.
-- `total_copies` can't be changed after a book is added (no operation for it was requested).
+- `total_copies` can't be changed after a book is added.
 
 ---
 
