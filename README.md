@@ -36,25 +36,44 @@ Tested in CI on Python 3.10–3.14.
 ### Demo output
 
 ```text
-=== Setup ===
-Books: Dune (id 1, 1 copy), Foundation (id 2, 2 copies)
-Members: 1, 2, 3
-=== Borrow and return ===
-Available copies before borrow: 1
-Available copies after borrow: 0
-Loans for member 1:
-book 1 (borrowed 2024-01-01, due 2024-01-15)
-fee: 0 cents
-fee: 150 cents
-=== Rules in action ===
-rejected: NoCopiesAvailableError: no copies of book 1 are available
-rejected: AlreadyBorrowedError: member 1 already has book 2 on loan
-rejected: LoanLimitExceededError: member 3 already has 3 active loans (limit 3)
-rejected: LoanNotFoundError: member 2 has no active loan for book 2
-rejected: MemberNotFoundError: member 999 not found
-rejected: ValidationError: title: must not be blank
-=== Concurrency ===
-winners: 1, rejected: 19 (NoCopiesAvailableError)
+LIBRARY DEMO
+============
+
+1. Setting up the library
+   Books on the shelf:
+     - "Dune" by Frank Herbert ............ 1 copy
+     - "Foundation" by Isaac Asimov ....... 2 copies
+   Members: Paul, Jessica, Leto
+
+2. Borrowing and returning
+   Paul borrows "Dune" on Jan 1, 2024.
+     Copies of "Dune" left on the shelf: 1 -> 0
+     Paul's books: "Dune" (due back Jan 15, 2024)
+   Paul returns "Dune" on Jan 15, 2024 (on time).
+     Late fee: $0.00 (on time)
+   Paul borrows "Dune" again on Jan 16 and returns it on Feb 5 (6 days late).
+     Late fee: $1.50  (6 days x 25 cents)
+
+3. The rules at work (each of these should be refused)
+   ✗ Jessica tries to borrow "Dune" while Paul has the only copy.
+     Refused: no copies of "Dune" are left.                        [NoCopiesAvailableError]
+   ✗ Paul tries to borrow a second copy of "Foundation".
+     Refused: Paul already has "Foundation".                       [AlreadyBorrowedError]
+   ✗ Leto has 3 books and tries to borrow a 4th.
+     Refused: the limit is 3 books at a time.                      [LoanLimitExceededError]
+   ✗ Jessica tries to return "Foundation", which she never borrowed.
+     Refused: Jessica doesn't have "Foundation".                   [LoanNotFoundError]
+   ✗ Someone looks up member #999, who doesn't exist.
+     Refused: there is no member #999.                             [MemberNotFoundError]
+   ✗ Someone adds a book with a blank title.
+     Refused: a book needs a title.                                [ValidationError]
+
+4. Many people at once
+   20 people try to borrow the only copy of a book at the exact same moment.
+   ✓ 1 person got it. 19 were told no copies were left.
+   (Without the locks, more than one person could get the same copy.)
+
+All rules behaved as expected.
 ```
 
 ---
